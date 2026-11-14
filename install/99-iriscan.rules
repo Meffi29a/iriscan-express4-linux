@@ -1,0 +1,6 @@
+# IRIScan Express 4 (USB 0a38:0161)
+# 1. Zugriff fuer alle Benutzer (der Dienst laeuft als eigener Benutzer "iriscan")
+SUBSYSTEM=="usb", ATTR{idVendor}=="0a38", ATTR{idProduct}=="0161", MODE="0666"
+# 2. Der Scanner meldet sich als Massenspeicher. Der Kernel-Treiber usb-storage wuerde das Interface belegen
+#    ("Resource busy"), deshalb wird er sofort wieder abgekoppelt.
+ACTION=="bind", SUBSYSTEM=="usb", DRIVER=="usb-storage", ATTRS{idVendor}=="0a38", ATTRS{idProduct}=="0161", RUN+="/bin/sh -c 'echo %k > /sys/bus/usb/drivers/usb-storage/unbind'"

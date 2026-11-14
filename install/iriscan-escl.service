@@ -1,0 +1,20 @@
+[Unit]
+Description=eSCL/AirScan-Server fuer den IRIScan Express 4
+After=network-online.target avahi-daemon.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=iriscan
+EnvironmentFile=-/etc/default/iriscan-escl
+ExecStart=/usr/bin/python3 /opt/iriscan/escl_server.py
+Restart=on-failure
+RestartSec=5
+# Ruecksicht auf Klipper/Moonraker auf demselben Pi: niedrigste Prioritaet, begrenzter Speicher
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

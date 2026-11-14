@@ -1,0 +1,99 @@
+# USB-Protokoll des IRIScan Express 4
+
+Abgeleitet aus USBPcap-Mitschnitten der Windows-Software (TWAIN-Treiber 6.20) und dem dekompilierten Treiber
+(`IRIScanExpress4.dll`, `NvUSBScan.dll`, `SCANSERVICE.exe`). Zuverlässig ist, was `src/iriscan.py` tatsächlich tut und was in
+Dutzenden Scans funktioniert hat. Alles andere ist als Vermutung markiert.
+
+## 1. Gerät
+
+- USB `0a38:0161`, Hersteller-String „IRIS", Produkt „IRIScanExpress4", Firmware-Revision 0.11 (INQUIRY).
+- Ein Interface der Klasse Massenspeicher (08) mit Bulk-Only-Transport, Endpunkte **IN 0x81** und **OUT 0x02**. Es gibt keinen Interrupt-Endpunkt.
+- Der Scanner meldet sich als Laufwerk **ohne Medium**: `TEST UNIT READY` liefert immer `NOT READY`, REQUEST SENSE ASC 0x3A. Das ist normal
+  und auch unter Windows so (kein Bereitschaftssignal).
+- Der Kernel-Treiber `usb-storage` muss vom Interface abgekoppelt werden (udev-Regel).
+
+## 2. Befehlsverpackung
+
+Normale SCSI-Befehle (INQUIRY, TEST UNIT READY, REQUEST SENSE) laufen unverändert als CBW/Daten/CSW. Alles Scanner-spezifische läuft
+über **Vendor-Wrapper** mit 16-Byte-CDB:
+
+| Wrapper | Bedeutung |
+|---|---|
+| `c5 07 … 00 0a 02 03 …` | **SCSI-Befehl senden**: 10 Byte Daten (Schreibvorgang) enthalten das eigentliche SCSI-CDB |
+| `c5 07 … 00 59 02 03 …` | **SET WINDOW**: 89 Byte (10 Byte CDB `24 …` + 79 Byte Fenster) |
+| `c5 07 … 00 <n> 02 <idx> <typ> …` | **Antwort lesen**: n Byte; idx 1 oder 2; typ 0 = Datenbyte(s), 1 = 4-Byte-Befehlsstatus, 2 = 24-Byte-Information |
+| `c5 07 … 00 10 ff <k> 00 …` | **Statusabfrage** (16 Byte), k = 3 bis 6 – im Hintergrund von Windows ständig gestellt |
+| `c3 07 <Adresse 4 B> <Länge 4 B> 00…` | **Bilddaten lesen** aus dem Gerätespeicher, Adresse und Länge big endian |
+
+Nach jedem gesendeten Befehl liest der Treiber den Befehlsstatus (Typ 1, Index 1 und 2; Antwort `10 00 00 00` und `00 00 00 00`).
+
+## 3. Befehle
+
+| Befehl (10 Byte) | Bedeutung |
+|---|---|
+| `08 00 00 00 02 00 …` | **Blattsensor**: READ(6), Datentyp 0. Antwort Typ 0, Index 2: Bit 0 = Blatt erkannt (sonst Fehler 0x69 „kein Papier" im Treiber) |
+| `24 …` (89 Byte) | SET WINDOW: 300 dpi, Ursprung 0/0, Breite 10 368 und Länge 17 280 (Einheiten 1/1200 Zoll), Modus 5 (RGB), 8 Bit |
+| `16 00 …` | RESERVE |
+| `1b 00 00 00 00 80 00 00 00 00` | SCAN |
+| `28 00 00 00 0a 0d 1f ea e0 00` | READ(10) „nächsten Bildblock bereitstellen" |
+| `17 00 …` | RELEASE (Auftrag beenden) |
+
+Das Fenster aus dem Mitschnitt (byteidentisch) steht in `src/iriscan.py` (`WINDOW_300`): X-/Y-Auflösung an den Bytes 20–23, Breite 32–35, Länge
+36–39, Modus Byte 43 (5 = RGB), Tiefe Byte 44 (8).
+
+## 4. Ablauf eines Scans
+
+```
+Handshake:  INQUIRY (36 Byte, "IRIS … IRIScanExpress4"), TEST UNIT READY, REQUEST SENSE, Statusabfragen
+Blattsensor
+SET WINDOW → RESERVE → SCAN
+Schleife je Block:
+    READ(10) senden
+    Information abfragen (24 Byte, Typ 2, Index 1 und 2) bis Status = 1 (Block fertig) oder 3 (Seitenende)
+    Block lesen: c3-Lesevorgänge je 64 KB ab der gemeldeten Adresse, Adresse +0x10000, letzter Lesevorgang mit dem Rest
+    Befehlsstatus lesen
+bei Status 3: RELEASE
+```
+
+**Information (24 Byte, sechs 32-Bit-Werte little endian)**
+
+| Wert | Bedeutung |
+|---|---|
+| 0 | Status: 0 noch nicht fertig · 1 Block fertig · 2 Fehler · 3 **Seitenende (EOP)** |
+| 1, 2 | 1, 0 (Bedeutung unbekannt) |
+| 3 | Breite in Byte (2592) |
+| 4 | Höhe in Farbzeilen (240, letzter Block weniger) |
+| 5 | **Adresse** des Blocks im Gerätespeicher |
+
+- Ein Block hat 240 Farbzeilen zu 2592 Byte (622 080 Byte) = 80 RGB-Zeilen. Bei A4 sind das rund 46 bis 47 Blöcke, ca. 28,5 MB.
+- Die Adressen der Blöcke liegen aufeinander (Schritt 622 080); der Speicher ist ein Ring (im Mitschnitt Rücksprung nach 38 Blöcken, ca. 23,6 MB).
+  Das Gerät speichert nie das ganze Blatt: Der Host muss die Blöcke laufend abholen.
+- **Nicht** nach festen Adressen aus einem Mitschnitt lesen und nicht nach festen Zeitabläufen: Erst auf Status 1 warten, dann lesen. Sonst
+  liest man Reste des vorigen Scans.
+
+## 5. Bildformat
+
+Jede Rohzeile hat **7776 Byte = R (2592) | G (2592) | B (2592)** (ebenenweise je Zeile, nicht verschachtelt). 2592 Pixel bei 300 dpi
+sind 8,64 Zoll, breiter als A4 (2480); der Rand ist schwarz und wird abgeschnitten. Die Zeilenzahl hängt von der Blattlänge ab (A4 ca. 3660 bis 3740).
+
+## 6. Fehlerbehandlung
+
+- Ein abgebrochener Lauf lässt eine unbeantwortete Antwort im Scanner zurück. Der nächste Befehl liest dann die alte Antwort, alles läuft versetzt,
+  Folge: `Overflow` oder Timeouts. Abhilfe in `IriScanner.connect()`: Reste entleeren → Bulk-Only-Reset (Klassenanfrage `0xFF`, Clear-Halt auf
+  beiden Endpunkten) → USB-Reset.
+- `set_configuration` nur aufrufen, wenn die Konfiguration nicht schon aktiv ist (sonst meldet der xHCI-Treiber
+  „Trying to add endpoint 0x81 without dropping it").
+- Der Scanner blinkt rot, wenn beim Scan-Start kein Blatt erkannt wurde.
+
+## 7. Was der Windows-Treiber sonst noch tut (nicht nötig)
+
+Die rund 5000 Transaktionen vor dem Fenster im Mitschnitt sind Hintergrundbetrieb der Windows-Software: Tastenabfragen
+(READ(10) Typ 0xA1), Einstellungsspeicher lesen (Typ 0x69, 128 Byte), Lampenstatus (Typ 0xA0), INQUIRY (165 Byte), Statusabfragen, dazu
+einmalig WRITE(10) 0x95/0x96/0x83 (vermutlich Energiespar- und Scanparameter). Ein Scan funktioniert ohne all das (getestet).
+
+## 8. Offene Punkte
+
+- Bedeutung der Writes 0x95/0x96/0x83 und von „Send Gamma" (Bildqualität ohne sie gut, nicht verglichen).
+- Weitere Auflösungen als 300 dpi in Hardware (der Treiber nennt 300 × 900 dpi): Fensterwerte für andere Auflösungen sind nicht erprobt.
+- Papierformate und Teilbereiche in Hardware.
+- Mehrfacheinzug, Schieflage und Abbruch per Taste kennt der Windows-Treiber; hier nicht umgesetzt.

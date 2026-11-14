@@ -1,0 +1,17 @@
+# Mitschnitte, Scans und Treiberdateien gehoeren nicht ins Repo (persoenliche Daten, Urheberrecht)
+*.pcap
+*.pcapng
+*.bin
+*.raw
+*.ppm
+*.pgm
+*.jpg
+*.jpeg
+*.png
+*.dll
+*.exe
+*.cab
+*.hdr
+__pycache__/
+*.pyc
+.DS_Store
