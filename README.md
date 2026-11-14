@@ -33,7 +33,7 @@ Voraussetzungen: Raspberry Pi mit Raspberry Pi OS oder MainsailOS (Debian ab 12)
 (Zero 2 W, 3, 4, 5; ein USB-Anschluss mit High Speed ist nötig).
 
 ```bash
-git clone <dieses-repo> iriscan && cd iriscan
+git clone https://github.com/Meffi29a/iriscan-express4-linux.git iriscan && cd iriscan
 ./install/install.sh --dry-run        # zeigt nur, was passieren würde (ohne sudo)
 sudo ./install/install.sh             # installieren
 ```
