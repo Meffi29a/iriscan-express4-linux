@@ -89,7 +89,8 @@ sind 8,64 Zoll, breiter als A4 (2480); der Rand ist schwarz und wird abgeschnitt
 
 Die rund 5000 Transaktionen vor dem Fenster im Mitschnitt sind Hintergrundbetrieb der Windows-Software: Tastenabfragen
 (READ(10) Typ 0xA1), Einstellungsspeicher lesen (Typ 0x69, 128 Byte), Lampenstatus (Typ 0xA0), INQUIRY (165 Byte), Statusabfragen, dazu
-einmalig WRITE(10) 0x95/0x96/0x83 (vermutlich Energiespar- und Scanparameter). Ein Scan funktioniert ohne all das (getestet).
+einmalig WRITE(10) 0x95/0x96/0x83. Laut dem SANE-Avision-Backend (`avision.h`) sind das 0x95 = Zeilen am Ende anhängen/abschneiden
+(„attach/truncate tail", Wert 120), 0x96 = am Anfang (head) und 0x83 = 3×3-Farbmatrix. Ein Scan funktioniert ohne all das (getestet).
 
 ## 7a. Taste und LED
 
@@ -102,10 +103,17 @@ einmalig WRITE(10) 0x95/0x96/0x83 (vermutlich Energiespar- und Scanparameter). E
   0 bis 8, 16 und 255 **keine sichtbare Wirkung**: Die Taste blieb blau. Die Farbe bestimmt die Firmware: blau im Ruhezustand, rot blinkend
   bei Fehlern oder wenn beim Scan-Start kein Blatt erkannt wurde.
 - Lampenbefehle (Datentyp 0xA0) betreffen die Scanlampe, nicht die Tastenfarbe.
+- **Warum die LED-Nummer nichts bewirkt:** Das SANE-Avision-Backend (`avision.c`) beschreibt dasselbe 16-Byte-Paket: Byte 0 = Flag 0x80 (Druck) und
+  Anzahl der Tasten, Byte 1 bis 5 = gedrückte Tasten (1-basiert), **Byte 6 = die 7-Segment-Anzeige „der AV220 und Verwandten"**, Byte 7 bis 15 reserviert.
+  „LED-Nummer" ist also die Ziffer einer Siebensegment-Anzeige, die der Express 4 nicht hat (er hat nur die Taste mit der Firmware-Farbe). Weder der
+  Windows-Treiber (einzige LED-Funktion `SetLEDNumber`) noch das SANE-Backend kennt einen Befehl für die Tastenfarbe; die TWAIN-Fähigkeit
+  `CAP_INDICATORS` betrifft nur die Fortschrittsanzeige am Bildschirm. In den INI-Dateien des Treiberpakets gibt es keine LED-Einstellung.
+- Unklar: Bit 6 von Byte 0 (0xC1 bei drei, 0x81 bei einem der vier Drücke). Das SANE-Backend fragt im Kommentar „bit 6 is long/short press?".
+  Wäre es so, ließe sich ein langer Druck als zweite Geste nutzen. Ungeprüft.
 
 ## 8. Offene Punkte
 
-- Bedeutung der Writes 0x95/0x96/0x83 und von „Send Gamma" (Bildqualität ohne sie gut, nicht verglichen).
+- Wirkung der Writes 0x95/0x96 (je 120 Zeilen am Anfang/Ende abschneiden?), 0x83 (Farbmatrix) und von „Send Gamma": Bildqualität ohne sie gut, nicht verglichen.
 - Weitere Auflösungen als 300 dpi in Hardware (der Treiber nennt 300 × 900 dpi): Fensterwerte für andere Auflösungen sind nicht erprobt.
 - Papierformate und Teilbereiche in Hardware.
 - Mehrfacheinzug, Schieflage und Abbruch per Taste kennt der Windows-Treiber; hier nicht umgesetzt.
