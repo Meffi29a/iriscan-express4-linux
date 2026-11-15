@@ -108,8 +108,8 @@ einmalig WRITE(10) 0x95/0x96/0x83. Laut dem SANE-Avision-Backend (`avision.h`) s
   „LED-Nummer" ist also die Ziffer einer Siebensegment-Anzeige, die der Express 4 nicht hat (er hat nur die Taste mit der Firmware-Farbe). Weder der
   Windows-Treiber (einzige LED-Funktion `SetLEDNumber`) noch das SANE-Backend kennt einen Befehl für die Tastenfarbe; die TWAIN-Fähigkeit
   `CAP_INDICATORS` betrifft nur die Fortschrittsanzeige am Bildschirm. In den INI-Dateien des Treiberpakets gibt es keine LED-Einstellung.
-- Unklar: Bit 6 von Byte 0 (0xC1 bei drei, 0x81 bei einem der vier Drücke). Das SANE-Backend fragt im Kommentar „bit 6 is long/short press?".
-  Wäre es so, ließe sich ein langer Druck als zweite Geste nutzen. Ungeprüft.
+- **Bit 6 von Byte 0 = langer Druck** (gemessen, 3× kurz und 3× lang: kurz `81 03 …`, lang `c1 03 …`). Beim ersten Versuch mit etwa einer Sekunde Druck kam
+  dreimal lang und einmal kurz, die Grenze liegt also etwa bei einer Sekunde. Das SANE-Backend vermutete das nur („bit 6 is long/short press?“).
 
 ## 8. Offene Punkte
 

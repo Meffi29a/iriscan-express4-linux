@@ -69,8 +69,12 @@ class FakeScanner:
         return not os.path.exists("/tmp/iriscan-fake-nopaper")      # Testbetrieb: Datei anlegen = "kein Blatt"
 
     def button_status(self):
-        """Testbetrieb: Taste "druecken" durch Anlegen der Datei /tmp/iriscan-fake-button."""
+        """Testbetrieb: Taste "druecken" durch Anlegen der Datei /tmp/iriscan-fake-button (kurz) bzw. /tmp/iriscan-fake-button-long (lang)."""
         path = "/tmp/iriscan-fake-button"
+        if os.path.exists(path):
+            os.remove(path)
+            return bytes.fromhex("81030000000001000000000000000000")
+        path = path + "-long"
         if os.path.exists(path):
             os.remove(path)
             return bytes.fromhex("c1030000000001000000000000000000")
@@ -465,7 +469,7 @@ def notify(cfg, event, text, **extra):
 
 class Collector:
     """Sammelt die per Taste gescannten Seiten als JPEG im Ordner page_dir und baut das mehrseitige PDF in pdf_dir, sobald
-    (a) die Taste ohne eingelegtes Blatt gedrueckt wird oder (b) cfg["timeout"] Sekunden keine neue Seite kam.
+    (a) die Taste ohne eingelegtes Blatt gedrueckt wird, (b) die Taste lang gedrueckt wird oder (c) cfg["timeout"] Sekunden keine neue Seite kam.
     Danach werden die JPEG-Dateien geloescht."""
 
     def __init__(self, cfg):
@@ -557,10 +561,17 @@ def button_loop(state, cfg):
         released = False
         try:
             state.scanner.ensure_connected()
-            pressed, func, idx = iriscan.IriScanner.parse_button(state.scanner.button_status())
+            pressed, func, idx, long_press = iriscan.IriScanner.parse_button(state.scanner.button_status())
             if not pressed:
                 continue
-            log.info("Taste gedrueckt (Funktion %d, Taste %d)", func, idx)
+            log.info("Taste gedrueckt (%s, Funktion %d, Taste %d)", "lang" if long_press else "kurz", func, idx)
+            if long_press:
+                if col.has_open_document():
+                    log.info("Langer Tastendruck: Mehrseitenmodus beendet, Dokument wird abgeschlossen")
+                    col.finish_now("langer Tastendruck")
+                else:
+                    log.info("Langer Tastendruck ohne offenes Dokument: nichts zu tun")
+                continue
             if state.printer_busy():
                 log.warning("Taste ignoriert: Drucker druckt")
                 notify(cfg, "error", "Scan abgelehnt: Der Drucker druckt gerade")

@@ -245,11 +245,12 @@ class IriScanner:
 
     @staticmethod
     def parse_button(data):
-        """Tastenereignis aus den 16 Byte von button_status(): (gedrueckt, Funktionsnummer, Tastenindex).
-        Gemessen: Ein Druck erscheint genau einmal als c1 03 00 00 00 00 01 ... (manchmal 81 03 ...), danach wieder Null.
-        Auswertung wie im Windows-Treiber: Bit 7 von Byte 0 = gedrueckt und Funktionsnummer (Byte 1) 2 oder 3; Byte 6 = Tastenindex."""
+        """Tastenereignis aus den 16 Byte von button_status(): (gedrueckt, Funktionsnummer, Tastenindex, langer_Druck).
+        Gemessen (3x kurz, 3x lang): kurzer Druck 81 03 00 00 00 00 01 ..., langer Druck c1 03 00 00 00 00 01 ... (Bit 6 = langer Druck).
+        Ein Druck wird genau einmal gemeldet, danach ist alles wieder Null. Auswertung wie im Windows-Treiber: Bit 7 von Byte 0 = gedrueckt,
+        Funktionsnummer (Byte 1) 2 oder 3, Byte 6 = Tastenindex. Die Grenze zwischen kurz und lang liegt bei etwa einer Sekunde."""
         pressed = bool(data[0] & 0x80) and data[1] in (2, 3)
-        return pressed, data[1], data[6]
+        return pressed, data[1], data[6], bool(data[0] & 0x40)
 
     def _wait_for_block(self, timeout_s):
         t0 = time.time()
