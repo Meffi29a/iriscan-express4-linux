@@ -74,11 +74,12 @@ sudo ./install/install.sh --pdf-dir /mnt/nas/scans        # PDFs landen hier; Zw
 ```
 
 Ablauf: Blatt einlegen → Taste drücken → der Scanner zieht das Blatt ein, die Seite wird als JPEG in der Zwischenablage gespeichert.
-Nächstes Blatt einlegen und wieder die Taste drücken: Es wird die nächste Seite desselben Dokuments. Kommt `--doc-timeout` Sekunden
-(Standard 90) keine weitere Seite, baut der Dienst **ein mehrseitiges PDF** im PDF-Ordner (die JPEG-Daten werden unverändert eingebettet) und
-**löscht danach die JPEG-Dateien**. Beim Stoppen des Dienstes wird ein offenes Dokument ebenfalls abgeschlossen; nach einem Absturz oder Neustart
+Ohne Blatt am Ende noch einmal die Taste drücken, um das PDF sofort zu erzeugen.
+Nächstes Blatt einlegen und wieder die Taste drücken: Es wird die nächste Seite desselben Dokuments. Das Dokument ist fertig, wenn
+**die Taste ohne eingelegtes Blatt gedrückt wird** oder wenn `--doc-timeout` Sekunden (Standard 90) lang nichts mehr passiert. Dann baut der Dienst
+**ein mehrseitiges PDF** im PDF-Ordner (die JPEG-Daten werden unverändert eingebettet) und **löscht danach die JPEG-Dateien**. Beim Stoppen des Dienstes wird ein offenes Dokument ebenfalls abgeschlossen; nach einem Absturz oder Neustart
 nimmt der Dienst übrig gebliebene Seiten wieder auf. Ist das Ziel (z. B. das NAS) nicht erreichbar, bleiben die JPEGs erhalten und der Dienst
-versucht es alle 30 Sekunden erneut. Während eines Drucks (Druckerschutz) und ohne Blatt wird die Taste ignoriert.
+versucht es alle 30 Sekunden erneut. Während eines Drucks (Druckerschutz) wird die Taste ignoriert; ohne Blatt und ohne offenes Dokument meldet der Dienst nur `no_paper`.
 
 | Einstellung (`/etc/default/iriscan-escl`) | Option | Bedeutung |
 |---|---|---|

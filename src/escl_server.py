@@ -66,7 +66,7 @@ class FakeScanner:
         pass
 
     def paper_present(self):
-        return True
+        return not os.path.exists("/tmp/iriscan-fake-nopaper")      # Testbetrieb: Datei anlegen = "kein Blatt"
 
     def button_status(self):
         """Testbetrieb: Taste "druecken" durch Anlegen der Datei /tmp/iriscan-fake-button."""
@@ -464,8 +464,9 @@ def notify(cfg, event, text, **extra):
 
 
 class Collector:
-    """Sammelt die per Taste gescannten Seiten als JPEG im Ordner page_dir und baut nach cfg["timeout"] Sekunden ohne neue Seite
-    ein mehrseitiges PDF in pdf_dir. Danach werden die JPEG-Dateien geloescht."""
+    """Sammelt die per Taste gescannten Seiten als JPEG im Ordner page_dir und baut das mehrseitige PDF in pdf_dir, sobald
+    (a) die Taste ohne eingelegtes Blatt gedrueckt wird oder (b) cfg["timeout"] Sekunden keine neue Seite kam.
+    Danach werden die JPEG-Dateien geloescht."""
 
     def __init__(self, cfg):
         self.cfg = cfg
@@ -509,6 +510,10 @@ class Collector:
         with self.lock:
             if self.doc and self.doc[1] and time.time() - self.last >= self.cfg["timeout"] and time.time() >= self.retry_at:
                 self._finish("Leerlauf")
+
+    def has_open_document(self):
+        with self.lock:
+            return bool(self.doc and self.doc[1])
 
     def finish_now(self, reason="Ende"):
         with self.lock:
@@ -561,8 +566,12 @@ def button_loop(state, cfg):
                 notify(cfg, "error", "Scan abgelehnt: Der Drucker druckt gerade")
                 continue
             if not state.scanner.paper_present():
-                log.warning("Taste gedrueckt, aber kein Blatt im Einzug")
-                notify(cfg, "no_paper", "Kein Blatt im Einzug erkannt")
+                if col.has_open_document():
+                    log.info("Taste ohne Blatt: Mehrseitenmodus beendet, Dokument wird abgeschlossen")
+                    col.finish_now("Taste ohne Blatt")
+                else:
+                    log.warning("Taste gedrueckt, aber kein Blatt im Einzug")
+                    notify(cfg, "no_paper", "Kein Blatt im Einzug erkannt")
                 continue
             raw = state.scanner.scan()
             state.lock.release()
