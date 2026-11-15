@@ -60,7 +60,7 @@ if ! command -v apt-get >/dev/null 2>&1; then
   echo "apt-get nicht gefunden: Das Skript ist fuer Debian/Raspberry Pi OS/MainsailOS gedacht." >&2
   exit 1
 fi
-for f in src/iriscan.py src/escl_server.py src/scan_cli.py install/99-iriscan.rules install/iriscan-escl.service; do
+for f in src/iriscan.py src/escl_server.py src/scan_cli.py install/99-iriscan.rules install/iriscan-escl.service install/unbind-storage.sh; do
   [ -f "$SRC/$f" ] || { echo "Datei fehlt: $SRC/$f" >&2; exit 1; }
 done
 
@@ -98,6 +98,7 @@ run install -d -m 755 "$PREFIX"
 run install -m 644 "$SRC/src/iriscan.py" "$PREFIX/iriscan.py"
 run install -m 755 "$SRC/src/escl_server.py" "$PREFIX/escl_server.py"
 run install -m 755 "$SRC/src/scan_cli.py" "$PREFIX/scan_cli.py"
+run install -m 755 "$SRC/install/unbind-storage.sh" "$PREFIX/unbind-storage.sh"
 
 # ---------------------------------------------------------------------------------------------- USB-Zugriff
 say "udev-Regel (USB-Zugriff, usb-storage abkoppeln)"

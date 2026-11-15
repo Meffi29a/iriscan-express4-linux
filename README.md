@@ -43,7 +43,8 @@ Das Skript erledigt alles:
 1. installiert `python3-usb`, `python3-pil`, `avahi-daemon`, `curl` (nur was fehlt)
 2. wählt einen freien Port ab 8095 (80 belegt Mainsail, 8080 meist die Webcam von Crowsnest), merkt ihn sich in `/etc/default/iriscan-escl`
 3. legt den Systembenutzer `iriscan` an und kopiert die Programme nach `/opt/iriscan`
-4. installiert die udev-Regel (USB-Zugriff und Abkoppeln des Kernel-Treibers `usb-storage`, der den Scanner sonst als Laufwerk belegt)
+4. installiert die udev-Regel (USB-Zugriff und Abkoppeln des Kernel-Treibers `usb-storage`, der den Scanner sonst als Laufwerk belegt);
+   der Dienst koppelt `usb-storage` zusätzlich bei jedem Start selbst ab, weil die Regel allein nach einem Neustart des Pi nicht zuverlässig greift
 5. erkennt Moonraker (Port 7125) und aktiviert dann den Druckerschutz
 6. legt den systemd-Dienst `iriscan-escl` an (niedrigste CPU-/IO-Priorität, 400 MB Speichergrenze) und startet ihn
 7. meldet den Scanner per Avahi als `_uscan._tcp` an und prüft mit einem Selbsttest, ob der Dienst antwortet
@@ -77,7 +78,7 @@ sudo systemctl start iriscan-escl
 | Symptom | Ursache / Abhilfe |
 |---|---|
 | Scanner erscheint am Mac nicht | `systemctl status iriscan-escl`, `avahi-daemon` aktiv? Mac und Pi im selben Netz/VLAN (mDNS)? |
-| `Resource busy` im Protokoll | `usb-storage` belegt den Scanner: udev-Regel prüfen (`/etc/udev/rules.d/99-iriscan.rules`), Scanner einmal neu stecken |
+| `Resource busy` im Protokoll | `usb-storage` belegt den Scanner: `sudo systemctl restart iriscan-escl` (koppelt ihn ab) oder Scanner einmal neu stecken |
 | Auftrag wird mit 409 abgelehnt | kein Blatt erkannt: Blatt bis zum Anschlag einlegen, Blattsensor wird erst dann gelesen |
 | 503 „Der Drucker druckt gerade" | Druckerschutz aktiv; `--no-printer-guard` bei der Installation oder `ESCL_MOONRAKER` in `/etc/default/iriscan-escl` entfernen |
 | Scanner blinkt rot | Es lag kein Blatt, als der Scanner angesteckt wurde bzw. beim Scan-Start: Blatt einlegen, kurz warten; bleibt es, Scanner aus- und einstecken |
@@ -101,7 +102,7 @@ entfernt Dienst, Programme, udev-Regel, Bonjour-Datei, Konfiguration und den Ben
 | `src/iriscan.py` | Treiberbibliothek (pyusb): Verbindung mit Wiederherstellung, Blattsensor, Scan-Schleife |
 | `src/escl_server.py` | eSCL-Server, Bildaufbereitung (Pillow), Druckerschutz, Erzeugung der Avahi-Datei |
 | `src/scan_cli.py` | Einzelscan auf der Kommandozeile |
-| `install/` | `install.sh`, udev-Regel, systemd-Dienst |
+| `install/` | `install.sh`, udev-Regel, systemd-Dienst, `unbind-storage.sh` |
 | `docs/PROTOKOLL.md` | das abgeleitete USB-Protokoll des Scanners |
 | `docs/DRUCKERBETRIEB.md` | Betrieb neben Klipper/Mainsail, Messwerte, Grenzen |
 | `docs/ANALYSE.md` | wie das Protokoll ermittelt wurde (Mitschnitt, Ghidra), Irrtümer und offene Punkte |

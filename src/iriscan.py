@@ -36,6 +36,7 @@ assert len(WINDOW_300) == 89
 WRAP_WRITE10 = bytes.fromhex("c507000000000000000a020300000000")
 WRAP_WINDOW = bytes.fromhex("c5070000000000000059020300000000")
 CMD_PAPER = bytes.fromhex("08000000020000000000")      # READ(6) Typ 0: Statusbyte, Bit 0 = Blatt erkannt
+CMD_BUTTON = bytes.fromhex("2800a1000a0d00001000")      # READ(10) Typ 0xA1: Tastenstatus, 16 Byte
 CMD_RESERVE = bytes.fromhex("16000000000000000000")
 CMD_SCAN = bytes.fromhex("1b000000008000000000")
 CMD_READ = bytes.fromhex("280000000a0d1feae000")
@@ -210,6 +211,16 @@ class IriScanner:
         flag = self._vendor_read(2, 0x02, 0x02, 0x00)
         self._cmd_status()
         return bool(flag[0] & 1)
+
+    def button_status(self):
+        """Tastenstatus lesen (wie GetButtonStatus im Windows-Treiber): 16 Byte, alle Null = keine Taste gedrueckt."""
+        _, st = self._bot(WRAP_WRITE10, 10, "out", CMD_BUTTON)
+        if st != 0:
+            raise ScannerError(f"Tastenabfrage: CSW status {st}")
+        self._vendor_read(16, 0x02, 0x01, 0x00)
+        data = self._vendor_read(16, 0x02, 0x02, 0x00)
+        self._cmd_status()
+        return data
 
     def _wait_for_block(self, timeout_s):
         t0 = time.time()
