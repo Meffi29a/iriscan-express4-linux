@@ -4,6 +4,9 @@
 #   sudo ./install/install.sh                 # installieren
 #   sudo ./install/install.sh --port 8100     # anderen Port waehlen
 #   sudo ./install/install.sh --no-printer-guard
+#   sudo ./install/install.sh --pdf-dir /mnt/nas/scans   # Tastenscan: Taste am Scanner -> Seite -> PDF in diesen Ordner
+#       weitere Optionen dazu: --page-dir ORDNER (Zwischenablage, Standard /var/lib/iriscan/inbox),
+#       --doc-timeout SEKUNDEN (Leerlauf bis das PDF gebaut wird, Standard 90), --notify-url URL (Webhook, z. B. ntfy.sh)
 #   ./install/install.sh --dry-run            # nur anzeigen, was passieren wuerde (ohne sudo)
 #   sudo ./install/install.sh --uninstall     # alles wieder entfernen
 set -euo pipefail
@@ -18,8 +21,12 @@ PORT=""
 DRY=0
 UNINSTALL=0
 GUARD=auto
+PDF_DIR=""
+PAGE_DIR=""
+DOC_TIMEOUT=""
+NOTIFY_URL=""
 
-usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,6 +34,10 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --no-printer-guard) GUARD=off; shift ;;
+    --pdf-dir) PDF_DIR="${2:?--pdf-dir braucht einen Ordner}"; shift 2 ;;
+    --page-dir) PAGE_DIR="${2:?--page-dir braucht einen Ordner}"; shift 2 ;;
+    --doc-timeout) DOC_TIMEOUT="${2:?--doc-timeout braucht Sekunden}"; shift 2 ;;
+    --notify-url) NOTIFY_URL="${2:?--notify-url braucht eine URL}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unbekannte Option: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -88,10 +99,26 @@ fi
 [ -n "$PORT" ] || { echo "Kein freier Port zwischen 8095 und 8115 gefunden (--port angeben)." >&2; exit 1; }
 say "Port: $PORT (Port 80 belegt Mainsail, 8080 meist die Webcam von Crowsnest)"
 
+# bereits gesetzte Werte einer fruehren Installation behalten, solange keine Option sie ueberschreibt
+conf_get() { [ -f "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | head -1 || true; }
+[ -n "$PDF_DIR" ]     || PDF_DIR="$(conf_get ESCL_PDF_DIR)"
+[ -n "$PAGE_DIR" ]    || PAGE_DIR="$(conf_get ESCL_PAGE_DIR)"
+[ -n "$DOC_TIMEOUT" ] || DOC_TIMEOUT="$(conf_get ESCL_DOC_TIMEOUT)"
+[ -n "$NOTIFY_URL" ]  || NOTIFY_URL="$(conf_get ESCL_NOTIFY_URL)"
+[ -z "$PDF_DIR" ] || [ -n "$PAGE_DIR" ] || PAGE_DIR=/var/lib/iriscan/inbox
+
 # ---------------------------------------------------------------------------------------------- Benutzer und Dateien
 if ! id iriscan >/dev/null 2>&1; then
   say "Systembenutzer iriscan anlegen"
   run useradd --system --no-create-home --shell /usr/sbin/nologin iriscan
+fi
+if [ -n "$PDF_DIR" ]; then
+  say "Ordner fuer den Tastenscan: Seiten $PAGE_DIR, PDFs $PDF_DIR"
+  run install -d -m 775 -o iriscan -g iriscan "$PAGE_DIR"
+  [ -d "$PDF_DIR" ] || run install -d -m 775 -o iriscan -g iriscan "$PDF_DIR"
+  if [ "$DRY" = 0 ] && ! runuser -u iriscan -- test -w "$PDF_DIR"; then
+    echo "WARNUNG: Der Benutzer iriscan darf in $PDF_DIR nicht schreiben (bei einem NAS: Mount-Optionen uid/gid oder Freigaberechte pruefen)." >&2
+  fi
 fi
 say "Dateien nach $PREFIX"
 run install -d -m 755 "$PREFIX"
@@ -128,12 +155,17 @@ if [ "$GUARD" = auto ] && ss -ltn 2>/dev/null | grep -q ':7125 '; then
 fi
 say "Konfiguration $CONF"
 if [ "$DRY" = 1 ]; then
-  echo "[Probelauf] schreibe $CONF: ESCL_PORT=$PORT ESCL_MOONRAKER=$MOON"
+  echo "[Probelauf] schreibe $CONF: ESCL_PORT=$PORT ESCL_MOONRAKER=$MOON ESCL_PDF_DIR=$PDF_DIR ESCL_PAGE_DIR=$PAGE_DIR ESCL_DOC_TIMEOUT=$DOC_TIMEOUT ESCL_NOTIFY_URL=$NOTIFY_URL"
 else
   {
     echo "# Konfiguration des IRIScan-eSCL-Servers (Dienst neu starten: sudo systemctl restart iriscan-escl)"
     echo "ESCL_PORT=$PORT"
     [ -n "$MOON" ] && echo "ESCL_MOONRAKER=$MOON"
+    [ -n "$PDF_DIR" ] && echo "ESCL_PDF_DIR=$PDF_DIR"
+    [ -n "$PDF_DIR" ] && echo "ESCL_PAGE_DIR=$PAGE_DIR"
+    [ -n "$DOC_TIMEOUT" ] && echo "ESCL_DOC_TIMEOUT=$DOC_TIMEOUT"
+    [ -n "$NOTIFY_URL" ] && echo "ESCL_NOTIFY_URL=$NOTIFY_URL"
+    true
   } > "$CONF"
 fi
 

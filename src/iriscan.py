@@ -184,6 +184,11 @@ class IriScanner:
                 log.warning("Handshake fehlgeschlagen (%s): %s", stufe, e)
         raise ScannerError("Scanner antwortet nicht - bitte einmal abziehen und wieder einstecken")
 
+    def ensure_connected(self):
+        """Verbindung nur aufbauen, wenn noch keine besteht (der Dienst haelt sie offen, z. B. fuer die Tastenabfrage)."""
+        if self.dev is None:
+            self.connect()
+
     def close(self):
         if self.dev is not None:
             try:
@@ -221,6 +226,30 @@ class IriScanner:
         data = self._vendor_read(16, 0x02, 0x02, 0x00)
         self._cmd_status()
         return data
+
+    def write_data(self, dtc, data, dtq=0):
+        """WRITE(10) mit Datentyp-Code dtc und Datenbytes (wie IoObject::WriteData des Windows-Treibers):
+        2a 00 <dtc> 00 <dtq 2 Byte> <Laenge 3 Byte> 00, danach die Daten; alles zusammen als ein Schreibvorgang."""
+        cdb = bytes([0x2A, 0x00, dtc, 0x00]) + dtq.to_bytes(2, "big") + len(data).to_bytes(3, "big") + b"\x00"
+        payload = cdb + bytes(data)
+        wrap = bytes.fromhex("c507000000000000") + bytes([0, len(payload)]) + bytes.fromhex("020300000000")
+        _, st = self._bot(wrap, len(payload), "out", payload)
+        if st != 0:
+            raise ScannerError(f"WRITE Typ {dtc:#04x}: CSW status {st}")
+        self._poll_status()
+        self._cmd_status()
+
+    def set_led(self, n):
+        """SetLEDNumber des Windows-Treibers: WRITE Typ 0xA4, 8 Byte, erstes Byte = Nummer. Bedeutung der Nummern: siehe docs."""
+        self.write_data(0xA4, bytes([n & 0xFF]) + bytes(7))
+
+    @staticmethod
+    def parse_button(data):
+        """Tastenereignis aus den 16 Byte von button_status(): (gedrueckt, Funktionsnummer, Tastenindex).
+        Gemessen: Ein Druck erscheint genau einmal als c1 03 00 00 00 00 01 ... (manchmal 81 03 ...), danach wieder Null.
+        Auswertung wie im Windows-Treiber: Bit 7 von Byte 0 = gedrueckt und Funktionsnummer (Byte 1) 2 oder 3; Byte 6 = Tastenindex."""
+        pressed = bool(data[0] & 0x80) and data[1] in (2, 3)
+        return pressed, data[1], data[6]
 
     def _wait_for_block(self, timeout_s):
         t0 = time.time()

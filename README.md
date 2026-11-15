@@ -22,6 +22,7 @@ oder „Drucker & Scanner", ohne Treiber, ohne Pi-Kenntnisse im Alltag.
 - das Seitenende meldet der Scanner selbst (kein Raten nach Bildgröße)
 - Wiederherstellung nach Abbrüchen ohne Neustecken (Reste entleeren, Bulk-Only-Reset, USB-Reset)
 - Druckerschutz: läuft Klipper/Moonraker auf dem Pi, werden Scans während eines Drucks abgelehnt
+- Tastenscan: Taste am Scanner drücken, Blätter nacheinander scannen, daraus entsteht ein mehrseitiges PDF in einem Zielordner (z. B. NAS)
 - Kommandozeilen-Scan ohne Server (`scan_cli.py`)
 
 Nicht enthalten: mehrere Seiten pro Auftrag (der Client startet je Seite einen neuen Auftrag), Auflösungen über 300 dpi, andere Formate als A4,
@@ -63,6 +64,35 @@ Prüfen ohne GUI:
 dns-sd -B _uscan._tcp local                              # der Scanner muss erscheinen
 curl http://<pi-name>.local:<port>/eSCL/ScannerStatus     # AdfState: ScannerAdfLoaded / ScannerAdfEmpty
 ```
+
+### Tastenscan: Blatt einlegen, Taste drücken, PDF landet im Ordner (z. B. NAS)
+
+Der Scanner hat eine Taste. Der Pi fragt sie ab (der Scanner meldet sie nicht von selbst) und scannt bei Tastendruck:
+
+```bash
+sudo ./install/install.sh --pdf-dir /mnt/nas/scans        # PDFs landen hier; Zwischenablage /var/lib/iriscan/inbox
+```
+
+Ablauf: Blatt einlegen → Taste drücken → der Scanner zieht das Blatt ein, die Seite wird als JPEG in der Zwischenablage gespeichert.
+Nächstes Blatt einlegen und wieder die Taste drücken: Es wird die nächste Seite desselben Dokuments. Kommt `--doc-timeout` Sekunden
+(Standard 90) keine weitere Seite, baut der Dienst **ein mehrseitiges PDF** im PDF-Ordner (die JPEG-Daten werden unverändert eingebettet) und
+**löscht danach die JPEG-Dateien**. Beim Stoppen des Dienstes wird ein offenes Dokument ebenfalls abgeschlossen; nach einem Absturz oder Neustart
+nimmt der Dienst übrig gebliebene Seiten wieder auf. Ist das Ziel (z. B. das NAS) nicht erreichbar, bleiben die JPEGs erhalten und der Dienst
+versucht es alle 30 Sekunden erneut. Während eines Drucks (Druckerschutz) und ohne Blatt wird die Taste ignoriert.
+
+| Einstellung (`/etc/default/iriscan-escl`) | Option | Bedeutung |
+|---|---|---|
+| `ESCL_PDF_DIR` | `--pdf-dir` | Zielordner der fertigen PDFs; schaltet den Tastenscan ein |
+| `ESCL_PAGE_DIR` | `--page-dir` | Zwischenablage der JPEG-Seiten (lokal auf dem Pi lassen, nicht auf dem NAS) |
+| `ESCL_DOC_TIMEOUT` | `--doc-timeout` | Sekunden ohne neue Seite, bis das PDF gebaut wird (90) |
+| `ESCL_BUTTON_DPI` / `ESCL_BUTTON_GRAY=1` | `--button-dpi`, `--button-gray` | Auflösung (100/150/200/300, Standard 300) und Graustufen |
+| `ESCL_NOTIFY_URL` | `--notify-url` | Webhook, bekommt Text per POST (z. B. `https://ntfy.sh/<thema>` oder Home Assistant) |
+| `ESCL_NOTIFY_CMD` | `--notify-cmd` | Shell-Befehl mit `ESCL_EVENT` und `ESCL_TEXT` in der Umgebung (z. B. eine LED am GPIO schalten) |
+
+**Rückmeldung:** Die Farbe der Taste lässt sich **nicht** per Software ändern (siehe [docs/PROTOKOLL.md](docs/PROTOKOLL.md), Abschnitt Taste): Sie ist
+blau im Ruhezustand und blinkt rot bei Fehlern oder fehlendem Blatt, das bestimmt die Firmware. Stattdessen meldet der Dienst die Ereignisse
+`page_saved`, `document_finished`, `no_paper` und `error` per Webhook oder Befehl, z. B. als Nachricht aufs Handy.
+Das NAS muss auf dem Pi eingebunden sein (NFS oder SMB) und dem Benutzer `iriscan` Schreibrechte geben.
 
 ### Kommandozeile am Pi (ohne Mac)
 

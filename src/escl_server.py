@@ -18,6 +18,9 @@ import io
 import json
 import logging
 import os
+import re
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -56,11 +59,22 @@ class FakeScanner:
     def connect(self):
         pass
 
+    def ensure_connected(self):
+        pass
+
     def close(self):
         pass
 
     def paper_present(self):
         return True
+
+    def button_status(self):
+        """Testbetrieb: Taste "druecken" durch Anlegen der Datei /tmp/iriscan-fake-button."""
+        path = "/tmp/iriscan-fake-button"
+        if os.path.exists(path):
+            os.remove(path)
+            return bytes.fromhex("c1030000000001000000000000000000")
+        return bytes(16)
 
     def scan(self, progress=None):
         time.sleep(3)
@@ -72,6 +86,7 @@ class State:
         self.scanner = scanner
         self.moonraker = moonraker.rstrip("/") if moonraker else None
         self.printer_cache = (0.0, False)
+        self.collector = None
         self.lock = threading.Lock()          # ein USB-Zugriff zur Zeit
         self.jobs = {}
         self.jobs_lock = threading.Lock()
@@ -86,16 +101,14 @@ class State:
         if not self.lock.acquire(blocking=False):
             return v if v is not None else False
         try:
-            self.scanner.connect()
+            self.scanner.ensure_connected()
             v = bool(self.scanner.paper_present())
         except Exception as e:
             log.warning("Blattsensor nicht lesbar: %s", e)
+            self.scanner.close()
             v = False
         finally:
-            try:
-                self.scanner.close()
-            finally:
-                self.lock.release()
+            self.lock.release()
         self.paper_cache = (time.time(), v)
         return v
 
@@ -323,9 +336,8 @@ def make_handler(state):
             if not state.lock.acquire(blocking=False):
                 return self._send(503, "Scanner ist beschaeftigt", "text/plain", {"Retry-After": "5"})
             try:
-                state.scanner.connect()
+                state.scanner.ensure_connected()
                 if not state.scanner.paper_present():
-                    state.scanner.close()
                     state.lock.release()
                     state.paper_cache = (time.time(), False)
                     return self._send(409, "Kein Blatt im Einzug", "text/plain")
@@ -360,13 +372,14 @@ def run_job(state, job):
     """Laeuft in einem eigenen Thread; haelt den USB-Zugriff (state.lock ist beim Start schon belegt)."""
     released = False
 
-    def release():
+    def release(close=False):
         nonlocal released
         if released:
             return
         released = True
         try:
-            state.scanner.close()
+            if close:
+                state.scanner.close()          # nach Fehlern neu verbinden; sonst bleibt die Verbindung offen
         finally:
             state.lock.release()
 
@@ -378,11 +391,197 @@ def run_job(state, job):
         job.state, job.reason = "Completed", "JobCompletedSuccessfully"
     except Exception as e:
         log.error("Scan fehlgeschlagen: %s", e)
-        release()
+        release(close=True)
         job.state, job.reason = "Aborted", "AbortedBySystem"
     finally:
         state.paper_cache = (0.0, None)
         job.done.set()
+
+
+def jpegs_to_pdf(jpeg_paths, out_path, default_dpi=300):
+    """Mehrseitiges PDF aus JPEG-Dateien. Die JPEG-Daten werden unveraendert eingebettet (keine Neukodierung, kein Qualitaetsverlust)."""
+    n = len(jpeg_paths)
+    buf = io.BytesIO()
+    offsets = {}
+
+    def obj(num, body):
+        offsets[num] = buf.tell()
+        buf.write(f"{num} 0 obj\n".encode() + body + b"\nendobj\n")
+
+    buf.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    obj(1, b"<< /Type /Catalog /Pages 2 0 R >>")
+    kids = " ".join(f"{3 + 3 * i} 0 R" for i in range(n))
+    obj(2, f"<< /Type /Pages /Kids [{kids}] /Count {n} >>".encode())
+    for i, path in enumerate(jpeg_paths):
+        with open(path, "rb") as f:
+            data = f.read()
+        with Image.open(io.BytesIO(data)) as im:
+            w, h = im.size
+            dpi = im.info.get("dpi", (default_dpi, default_dpi))[0] or default_dpi
+            cs = "/DeviceGray" if im.mode == "L" else "/DeviceRGB"
+        wp, hp = w * 72.0 / dpi, h * 72.0 / dpi
+        page, content, image = 3 + 3 * i, 4 + 3 * i, 5 + 3 * i
+        obj(page, (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {wp:.2f} {hp:.2f}] "
+                   f"/Resources << /XObject << /Im0 {image} 0 R >> >> /Contents {content} 0 R >>").encode())
+        stream = f"q {wp:.2f} 0 0 {hp:.2f} 0 0 cm /Im0 Do Q".encode()
+        obj(content, f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
+        obj(image, (f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace {cs} "
+                    f"/BitsPerComponent 8 /Filter /DCTDecode /Length {len(data)} >>\nstream\n").encode() + data + b"\nendstream")
+    xref = buf.tell()
+    total = 3 + 3 * n
+    buf.write(f"xref\n0 {total}\n".encode() + b"0000000000 65535 f \n")
+    for num in range(1, total):
+        buf.write(f"{offsets[num]:010d} 00000 n \n".encode())
+    buf.write(f"trailer\n<< /Size {total} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    tmp = out_path + ".part"
+    with open(tmp, "wb") as f:
+        f.write(buf.getvalue())
+    os.replace(tmp, out_path)            # das PDF erscheint erst fertig im Zielordner (wichtig fuer NAS/Sync)
+
+
+def notify(cfg, event, text, **extra):
+    """Rueckmeldung ueber Ereignisse, da die Tastenfarbe nicht steuerbar ist: Webhook (ntfy.sh, Home Assistant ...) und/oder Befehl.
+    Ereignisse: page_saved, document_finished, no_paper, error."""
+    url, cmd = cfg.get("notify_url"), cfg.get("notify_cmd")
+
+    def work():
+        if url:
+            try:
+                req = urllib.request.Request(url, data=text.encode("utf-8"), method="POST",
+                                             headers={"Title": "IRIScan", "Tags": event})
+                urllib.request.urlopen(req, timeout=5).read()
+            except Exception as e:
+                log.warning("Benachrichtigung (URL) fehlgeschlagen: %s", e)
+        if cmd:
+            try:
+                env = dict(os.environ, ESCL_EVENT=event, ESCL_TEXT=text, **{f"ESCL_{k.upper()}": str(v) for k, v in extra.items()})
+                subprocess.run(cmd, shell=True, env=env, timeout=30, check=False)
+            except Exception as e:
+                log.warning("Benachrichtigung (Befehl) fehlgeschlagen: %s", e)
+
+    if url or cmd:
+        threading.Thread(target=work, daemon=True).start()
+
+
+class Collector:
+    """Sammelt die per Taste gescannten Seiten als JPEG im Ordner page_dir und baut nach cfg["timeout"] Sekunden ohne neue Seite
+    ein mehrseitiges PDF in pdf_dir. Danach werden die JPEG-Dateien geloescht."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.lock = threading.Lock()
+        self.doc = None                 # (Dokument-Kennung, [Seitenpfade])
+        self.last = 0.0
+        self.retry_at = 0.0
+        os.makedirs(cfg["page_dir"], exist_ok=True)
+
+    def recover(self):
+        """Nach einem Neustart: uebrig gebliebene Seiten wieder aufnehmen."""
+        groups = {}
+        for name in sorted(os.listdir(self.cfg["page_dir"])):
+            m = re.match(r"doc_(\d{8}_\d{6})_p(\d{3})\.jpg$", name)
+            if m:
+                groups.setdefault(m.group(1), []).append(os.path.join(self.cfg["page_dir"], name))
+        with self.lock:
+            for doc_id, pages in sorted(groups.items()):
+                log.info("Uebrig gebliebenes Dokument %s mit %d Seite(n) gefunden", doc_id, len(pages))
+                self.doc = (doc_id, pages)
+                self.last = max(os.path.getmtime(p) for p in pages)
+                if time.time() - self.last > self.cfg["timeout"]:
+                    self._finish("Neustart")
+
+    def add_page(self, jpeg):
+        with self.lock:
+            if self.doc is None:
+                self.doc = (time.strftime("%Y%m%d_%H%M%S"), [])
+            doc_id, pages = self.doc
+            path = os.path.join(self.cfg["page_dir"], f"doc_{doc_id}_p{len(pages) + 1:03d}.jpg")
+            with open(path + ".part", "wb") as f:
+                f.write(jpeg)
+            os.replace(path + ".part", path)
+            pages.append(path)
+            self.last = time.time()
+            self.retry_at = 0.0
+            return len(pages)
+
+    def tick(self):
+        """Regelmaessig aufrufen: schliesst das Dokument nach der Leerlaufzeit ab."""
+        with self.lock:
+            if self.doc and self.doc[1] and time.time() - self.last >= self.cfg["timeout"] and time.time() >= self.retry_at:
+                self._finish("Leerlauf")
+
+    def finish_now(self, reason="Ende"):
+        with self.lock:
+            if self.doc and self.doc[1]:
+                self._finish(reason)
+
+    def _finish(self, reason):
+        doc_id, pages = self.doc
+        out = os.path.join(self.cfg["pdf_dir"], f"scan_{doc_id}.pdf")
+        try:
+            os.makedirs(self.cfg["pdf_dir"], exist_ok=True)
+            jpegs_to_pdf(pages, out, self.cfg["dpi"])
+            if os.path.getsize(out) < 100:
+                raise OSError("PDF ist leer")
+        except Exception as e:
+            self.retry_at = time.time() + 30
+            log.error("PDF konnte nicht erstellt werden (%s), neuer Versuch in 30 s; die JPEG-Seiten bleiben erhalten: %s", reason, e)
+            notify(self.cfg, "error", f"PDF konnte nicht gespeichert werden: {e}")
+            return
+        for p in pages:
+            try:
+                os.remove(p)
+            except OSError as e:
+                log.warning("JPEG nicht geloescht: %s (%s)", p, e)
+        self.doc = None
+        log.info("PDF fertig (%s): %s mit %d Seite(n), JPEG-Dateien geloescht", reason, out, len(pages))
+        notify(self.cfg, "document_finished", f"PDF fertig: {len(pages)} Seite(n)", path=out, pages=len(pages))
+
+
+def button_loop(state, cfg):
+    """Fragt die Taste des Scanners ab. Bei Druck: Blatt scannen und als Seite des laufenden Dokuments ablegen."""
+    col = state.collector
+    settings = {"res": cfg["dpi"], "gray": cfg["gray"], "mime": "image/jpeg", "region": None}
+    wait = 0.2
+    while True:
+        time.sleep(wait)
+        wait = 0.2
+        col.tick()
+        if not state.lock.acquire(blocking=False):
+            continue                       # ein eSCL-Auftrag scannt gerade
+        released = False
+        try:
+            state.scanner.ensure_connected()
+            pressed, func, idx = iriscan.IriScanner.parse_button(state.scanner.button_status())
+            if not pressed:
+                continue
+            log.info("Taste gedrueckt (Funktion %d, Taste %d)", func, idx)
+            if state.printer_busy():
+                log.warning("Taste ignoriert: Drucker druckt")
+                notify(cfg, "error", "Scan abgelehnt: Der Drucker druckt gerade")
+                continue
+            if not state.scanner.paper_present():
+                log.warning("Taste gedrueckt, aber kein Blatt im Einzug")
+                notify(cfg, "no_paper", "Kein Blatt im Einzug erkannt")
+                continue
+            raw = state.scanner.scan()
+            state.lock.release()
+            released = True
+            n = col.add_page(build_document(raw, settings))
+            log.info("Seite %d gespeichert (PDF wird nach %d s ohne neue Seite erstellt)", n, cfg["timeout"])
+            notify(cfg, "page_saved", f"Seite {n} gescannt", pages=n)
+        except Exception as e:
+            log.error("Tastenscan/Abfrage fehlgeschlagen: %s", e)
+            if not released:
+                try:
+                    state.scanner.close()
+                except Exception:
+                    pass
+            notify(cfg, "error", f"Scanfehler: {e}")
+            wait = 2.0                     # kurze Pause, dann neu verbinden
+        finally:
+            if not released:
+                state.lock.release()
 
 
 def cleaner(state):
@@ -423,6 +622,17 @@ def main():
                     help="Moonraker-URL (z. B. http://127.0.0.1:7125): bei laufendem Druck werden Scans abgelehnt")
     ap.add_argument("--fake", metavar="ROHDATEI", help="Testbetrieb ohne Scanner")
     ap.add_argument("--avahi-service", action="store_true", help="Avahi-Dienstdatei ausgeben und beenden")
+    ap.add_argument("--pdf-dir", default=os.environ.get("ESCL_PDF_DIR"), metavar="ORDNER",
+                    help="Scan per Taste: fertige PDFs kommen hierhin (z. B. NAS-Verzeichnis); schaltet den Tastenscan ein")
+    ap.add_argument("--page-dir", default=os.environ.get("ESCL_PAGE_DIR", "/var/lib/iriscan/inbox"), metavar="ORDNER",
+                    help="Zwischenablage fuer die JPEG-Seiten (werden nach dem PDF geloescht)")
+    ap.add_argument("--doc-timeout", type=int, default=int(os.environ.get("ESCL_DOC_TIMEOUT", "90")), metavar="SEKUNDEN",
+                    help="Leerlaufzeit nach der letzten Seite, nach der das PDF erstellt wird")
+    ap.add_argument("--button-dpi", type=int, default=int(os.environ.get("ESCL_BUTTON_DPI", "300")), choices=RESOLUTIONS)
+    ap.add_argument("--button-gray", action="store_true", default=os.environ.get("ESCL_BUTTON_GRAY") == "1")
+    ap.add_argument("--notify-url", default=os.environ.get("ESCL_NOTIFY_URL"), help="Webhook, bekommt den Text per POST (ntfy.sh, Home Assistant ...)")
+    ap.add_argument("--notify-cmd", default=os.environ.get("ESCL_NOTIFY_CMD"),
+                    help="Shell-Befehl; Umgebung: ESCL_EVENT, ESCL_TEXT (z. B. fuer eine LED am GPIO)")
     ap.add_argument("--debug", action="store_true")
     a = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if a.debug else logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -433,6 +643,20 @@ def main():
         print(avahi_service(a.port, state.uuid))
         return
     threading.Thread(target=cleaner, args=(state,), daemon=True).start()
+    if a.pdf_dir:
+        cfg = {"pdf_dir": a.pdf_dir, "page_dir": a.page_dir, "timeout": a.doc_timeout, "dpi": a.button_dpi,
+               "gray": a.button_gray, "notify_url": a.notify_url, "notify_cmd": a.notify_cmd}
+        state.collector = Collector(cfg)
+        state.collector.recover()
+        threading.Thread(target=button_loop, args=(state, cfg), daemon=True).start()
+        log.info("Tastenscan aktiv: Seiten in %s, PDFs in %s (PDF nach %d s Leerlauf, %d dpi%s)", a.page_dir, a.pdf_dir,
+                 a.doc_timeout, a.button_dpi, ", Graustufen" if a.button_gray else "")
+
+        def on_term(signum, frame):
+            log.info("Beendet (Signal %d): offenes Dokument wird abgeschlossen", signum)
+            state.collector.finish_now("Beenden")
+            os._exit(0)
+        signal.signal(signal.SIGTERM, on_term)
     srv = ThreadingHTTPServer(("0.0.0.0", a.port), make_handler(state))
     log.info("eSCL-Server auf Port %d (%s)%s", a.port, "Testbetrieb" if a.fake else "echter Scanner",
              f", Druckerschutz ueber {a.moonraker}" if a.moonraker else "")

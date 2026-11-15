@@ -91,6 +91,18 @@ Die rund 5000 Transaktionen vor dem Fenster im Mitschnitt sind Hintergrundbetrie
 (READ(10) Typ 0xA1), Einstellungsspeicher lesen (Typ 0x69, 128 Byte), Lampenstatus (Typ 0xA0), INQUIRY (165 Byte), Statusabfragen, dazu
 einmalig WRITE(10) 0x95/0x96/0x83 (vermutlich Energiespar- und Scanparameter). Ein Scan funktioniert ohne all das (getestet).
 
+## 7a. Taste und LED
+
+- Der Scanner hat eine Taste (INQUIRY-Antwort, 165 Byte: Byte 50 hat Bit 0x40, Byte 92 = 1). Der Host muss sie **abfragen** (kein Interrupt).
+- Abfrage: READ(10) `28 00 a1 00 0a 0d 00 00 10 00` (Datentyp 0xA1, 16 Byte), Antwort Typ 0, Index 2.
+- Gemessen (4 Tastendrücke, Abfrage alle 0,1 s): Ein Druck erscheint **genau einmal** als `c1 03 00 00 00 00 01 00 …` (einmal `81 03 …`), beim nächsten
+  Lesen wieder alles null. Auswertung wie im Windows-Treiber: Byte 0 Bit 7 = gedrückt, Byte 1 = Funktionsnummer (2 oder 3), Byte 6 = Tastenindex.
+  Bit 6 von Byte 0 ist unklar. Die Abfrage mit mindestens 5 Hz fängt jeden Druck.
+- `SetLEDNumber` des Treibers (WRITE(10) Datentyp 0xA4, 8 Byte, erstes Byte = Nummer) wird vom Scanner angenommen, hatte aber bei den Nummern
+  0 bis 8, 16 und 255 **keine sichtbare Wirkung**: Die Taste blieb blau. Die Farbe bestimmt die Firmware: blau im Ruhezustand, rot blinkend
+  bei Fehlern oder wenn beim Scan-Start kein Blatt erkannt wurde.
+- Lampenbefehle (Datentyp 0xA0) betreffen die Scanlampe, nicht die Tastenfarbe.
+
 ## 8. Offene Punkte
 
 - Bedeutung der Writes 0x95/0x96/0x83 und von „Send Gamma" (Bildqualität ohne sie gut, nicht verglichen).
