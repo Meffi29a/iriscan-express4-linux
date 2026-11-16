@@ -87,7 +87,10 @@ versucht es alle 30 Sekunden erneut. Während eines Drucks (Druckerschutz) wird 
 | `ESCL_PDF_DIR` | `--pdf-dir` | Zielordner der fertigen PDFs; schaltet den Tastenscan ein |
 | `ESCL_PAGE_DIR` | `--page-dir` | Zwischenablage der JPEG-Seiten (lokal auf dem Pi lassen, nicht auf dem NAS) |
 | `ESCL_DOC_TIMEOUT` | `--doc-timeout` | Sekunden ohne neue Seite, bis das PDF gebaut wird (90) |
-| `ESCL_BUTTON_DPI` / `ESCL_BUTTON_GRAY=1` | `--button-dpi`, `--button-gray` | Auflösung (100/150/200/300, Standard 300) und Graustufen |
+| `ESCL_BUTTON_DPI` | `--button-dpi` | Auflösung (100/150/200/300, Standard **200**) |
+| `ESCL_BUTTON_COLOR=1` | `--button-color` | Farbe statt Graustufen (Standard: Graustufen) |
+| `ESCL_BUTTON_WHITEN=0` | `--no-whiten` | Papierhintergrund nicht auf Weiß ziehen (Standard: wird weiß) |
+| `ESCL_BUTTON_QUALITY` | `--button-quality` | JPEG-Qualität 1–95 (Standard 75) |
 | `ESCL_NOTIFY_URL` | `--notify-url` | Webhook, bekommt Text per POST (z. B. `https://ntfy.sh/<thema>` oder Home Assistant) |
 | `ESCL_NOTIFY_CMD` | `--notify-cmd` | Shell-Befehl mit `ESCL_EVENT` und `ESCL_TEXT` in der Umgebung (z. B. eine LED am GPIO schalten) |
 

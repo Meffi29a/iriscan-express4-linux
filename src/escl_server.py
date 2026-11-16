@@ -30,7 +30,7 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.append("/usr/lib/python3/dist-packages")       # Pillow vom System (venv hat es nicht)
-from PIL import Image  # noqa: E402
+from PIL import Image, ImageChops, ImageFilter  # noqa: E402
 
 import iriscan  # noqa: E402
 
@@ -152,15 +152,38 @@ class Job:
 
 # ---- Bildaufbereitung ----------------------------------------------------------------------------------------
 def autocrop(rgb):
-    """Schwarze Scannerraender entfernen. Gibt die Box in Pixeln zurueck oder None."""
+    """Schwarze Scannerraender (links, rechts, oben, unten) entfernen. Gibt die Box in Pixeln zurueck oder None.
+    Ein Rand zaehlt als schwarz, wenn die mittlere Helligkeit der ganzen Spalte/Zeile niedrig ist."""
     small = rgb.convert("L").reduce(8)
-    bbox = small.point(lambda p: 255 if p > 40 else 0).getbbox()
-    if not bbox:
+    cols = small.resize((small.width, 1), Image.BOX).point(lambda p: 255 if p > 60 else 0).getbbox()
+    rows = small.resize((1, small.height), Image.BOX).point(lambda p: 255 if p > 60 else 0).getbbox()
+    if not cols or not rows:
         return None
-    x0, y0, x1, y1 = (bbox[0] * 8, bbox[1] * 8, min(rgb.width, bbox[2] * 8), min(rgb.height, bbox[3] * 8))
+    x0, x1 = cols[0] * 8, min(rgb.width, cols[2] * 8)
+    y0, y1 = rows[1] * 8, min(rgb.height, rows[3] * 8)
     if (x1 - x0) * (y1 - y0) < 0.5 * rgb.width * rgb.height:
         return None
     return (x0, y0, x1, y1)
+
+
+def _whiten_plane(plane):
+    """Papierhintergrund einer Ebene (Modus L) auf Weiss ziehen: Hintergrundhelligkeit schaetzen und herausrechnen."""
+    f = 8
+    small = plane.reduce(f)
+    # Schrift ist dunkler als das Papier: Maximum-Filter entfernt sie aus der Schaetzung, Glaetten gleicht Rauschen aus
+    bg = small.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(3))
+    bg = bg.resize(plane.size, Image.BILINEAR)
+    # additiv: Hintergrund auf 255 anheben, Kontrast der Schrift bleibt erhalten
+    out = ImageChops.add(plane, ImageChops.invert(bg))
+    # restliches helles Grau ebenfalls auf Weiss, damit es nicht als Rauschen im JPEG bleibt
+    lut = [min(255, v * 255 // 235) for v in range(256)]
+    return out.point(lut)
+
+
+def whiten(img):
+    if img.mode == "L":
+        return _whiten_plane(img)
+    return Image.merge("RGB", [_whiten_plane(c) for c in img.split()])
 
 
 def build_document(raw, st):
@@ -183,11 +206,13 @@ def build_document(raw, st):
     res = st["res"]
     if res < 300:
         img = img.resize((max(1, img.width * res // 300), max(1, img.height * res // 300)), Image.LANCZOS)
+    if st.get("whiten"):
+        img = whiten(img)
     out = io.BytesIO()
     if st["mime"] == "application/pdf":
         img.save(out, "PDF", resolution=float(res))
     else:
-        img.save(out, "JPEG", quality=90, dpi=(res, res))
+        img.save(out, "JPEG", quality=st.get("quality", 90), dpi=(res, res), optimize=True)
     return out.getvalue()
 
 
@@ -550,7 +575,8 @@ class Collector:
 def button_loop(state, cfg):
     """Fragt die Taste des Scanners ab. Bei Druck: Blatt scannen und als Seite des laufenden Dokuments ablegen."""
     col = state.collector
-    settings = {"res": cfg["dpi"], "gray": cfg["gray"], "mime": "image/jpeg", "region": None}
+    settings = {"res": cfg["dpi"], "gray": cfg["gray"], "mime": "image/jpeg", "region": None,
+                "whiten": cfg["whiten"], "quality": cfg["quality"]}
     wait = 0.2
     while True:
         time.sleep(wait)
@@ -648,8 +674,13 @@ def main():
                     help="Zwischenablage fuer die JPEG-Seiten (werden nach dem PDF geloescht)")
     ap.add_argument("--doc-timeout", type=int, default=int(os.environ.get("ESCL_DOC_TIMEOUT", "90")), metavar="SEKUNDEN",
                     help="Leerlaufzeit nach der letzten Seite, nach der das PDF erstellt wird")
-    ap.add_argument("--button-dpi", type=int, default=int(os.environ.get("ESCL_BUTTON_DPI", "300")), choices=RESOLUTIONS)
-    ap.add_argument("--button-gray", action="store_true", default=os.environ.get("ESCL_BUTTON_GRAY") == "1")
+    ap.add_argument("--button-dpi", type=int, default=int(os.environ.get("ESCL_BUTTON_DPI", "200")), choices=RESOLUTIONS)
+    ap.add_argument("--button-color", action="store_true", default=os.environ.get("ESCL_BUTTON_COLOR") == "1",
+                    help="Tastenscan in Farbe (Standard: Graustufen)")
+    ap.add_argument("--no-whiten", action="store_true", default=os.environ.get("ESCL_BUTTON_WHITEN") == "0",
+                    help="Papierhintergrund beim Tastenscan nicht auf Weiss ziehen")
+    ap.add_argument("--button-quality", type=int, default=int(os.environ.get("ESCL_BUTTON_QUALITY", "75")), metavar="1-95",
+                    help="JPEG-Qualitaet der Tastenscan-Seiten (Standard 75)")
     ap.add_argument("--notify-url", default=os.environ.get("ESCL_NOTIFY_URL"), help="Webhook, bekommt den Text per POST (ntfy.sh, Home Assistant ...)")
     ap.add_argument("--notify-cmd", default=os.environ.get("ESCL_NOTIFY_CMD"),
                     help="Shell-Befehl; Umgebung: ESCL_EVENT, ESCL_TEXT (z. B. fuer eine LED am GPIO)")
@@ -665,12 +696,13 @@ def main():
     threading.Thread(target=cleaner, args=(state,), daemon=True).start()
     if a.pdf_dir:
         cfg = {"pdf_dir": a.pdf_dir, "page_dir": a.page_dir, "timeout": a.doc_timeout, "dpi": a.button_dpi,
-               "gray": a.button_gray, "notify_url": a.notify_url, "notify_cmd": a.notify_cmd}
+               "gray": not a.button_color, "whiten": not a.no_whiten, "quality": a.button_quality, "notify_url": a.notify_url, "notify_cmd": a.notify_cmd}
         state.collector = Collector(cfg)
         state.collector.recover()
         threading.Thread(target=button_loop, args=(state, cfg), daemon=True).start()
-        log.info("Tastenscan aktiv: Seiten in %s, PDFs in %s (PDF nach %d s Leerlauf, %d dpi%s)", a.page_dir, a.pdf_dir,
-                 a.doc_timeout, a.button_dpi, ", Graustufen" if a.button_gray else "")
+        log.info("Tastenscan aktiv: Seiten in %s, PDFs in %s (PDF nach %d s Leerlauf, %d dpi, %s, Hintergrund %s, JPEG-Qualitaet %d)", a.page_dir, a.pdf_dir,
+                 a.doc_timeout, a.button_dpi, "Farbe" if a.button_color else "Graustufen",
+                 "wird weiss" if not a.no_whiten else "unveraendert", a.button_quality)
 
         def on_term(signum, frame):
             log.info("Beendet (Signal %d): offenes Dokument wird abgeschlossen", signum)

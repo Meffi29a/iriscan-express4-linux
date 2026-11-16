@@ -111,6 +111,16 @@ einmalig WRITE(10) 0x95/0x96/0x83. Laut dem SANE-Avision-Backend (`avision.h`) s
 - **Bit 6 von Byte 0 = langer Druck** (gemessen, 3× kurz und 3× lang: kurz `81 03 …`, lang `c1 03 …`). Beim ersten Versuch mit etwa einer Sekunde Druck kam
   dreimal lang und einmal kurz, die Grenze liegt also etwa bei einer Sekunde. Das SANE-Backend vermutete das nur („bit 6 is long/short press?“).
 
+## 7b. Kalibrierung / Weißabgleich
+
+- Der Treiber kennt eine Host-Kalibrierung (`DoCalibration`: Kalibrierformat lesen mit Datentyp 0x60, Referenzzeilen 0x61/0x62, Korrekturtabelle
+  senden mit 0x82). Im Mitschnitt läuft sie **nicht**.
+- Gemessen (`tools/read_calib.py`, READ(10) Datentyp 0x60, 32 Byte): `0a 20 01 08 03 01 00 00 00 00 be 00 be 00 be 00 ...`
+  = 2592 Pixel je Zeile, 1 Byte je Kanal, 8 Zeilen, **Flag 3 = "braucht keine Kalibrierung"** (der Scanner kalibriert selbst in der Firmware),
+  Gain 0, **Shading-Ziel je Kanal 0x00BE = 190**. Weiß wird also auf etwa 190 von 255 abgebildet: Das ist das Papiergrau der Rohdaten.
+- Weißabgleich nach dem Scan in Software (`whiten()` in `escl_server.py`) hebt den Hintergrund auf 255; die Treiber-Software hat dafür ebenfalls
+  `AutoLevel` (Standard aus). Ob sich das Shading-Ziel in der Hardware ändern lässt (0x82-Tabelle senden), ist nicht erprobt.
+
 ## 8. Offene Punkte
 
 - Wirkung der Writes 0x95/0x96 (je 120 Zeilen am Anfang/Ende abschneiden?), 0x83 (Farbmatrix) und von „Send Gamma": Bildqualität ohne sie gut, nicht verglichen.
