@@ -131,6 +131,8 @@ run install -m 755 "$SRC/install/unbind-storage.sh" "$PREFIX/unbind-storage.sh"
 say "udev-Regel (USB-Zugriff, usb-storage abkoppeln)"
 run install -m 644 "$SRC/install/99-iriscan.rules" "$RULES"
 run udevadm control --reload-rules
+# bereits angeschlossenen Scanner neu bewerten (sonst bleiben die alten Rechte, "Access denied" bis zum Umstecken)
+run udevadm trigger --subsystem-match=usb --attr-match=idVendor=0a38
 if [ -d /sys/bus/usb/drivers/usb-storage ]; then
   for d in /sys/bus/usb/devices/*; do
     [ -f "$d/idVendor" ] || continue
