@@ -1,6 +1,6 @@
 # IRIScan Express 4 unter Linux – eSCL/AirScan-Server für macOS
 
-Der **IRIScan Express 4** (USB `0a38:0161`) hat nur Windows- und macOS-Treiber. Dieses Projekt macht ihn auf einem Raspberry Pi nutzbar:
+Der **IRIScan Express 4** (USB `0a38:0161`) hat nur Windows- und (veraltet und nicht mehr nutzbare) macOS-Treiber. Dieses Projekt macht ihn auf einem Raspberry Pi nutzbar:
 Ein selbst geschriebener Treiber (aus USB-Mitschnitten und dem dekompilierten Windows-Treiber abgeleitet) holt die Bilddaten, und ein
 kleiner **eSCL-/AirScan-Server** bietet den Scanner im Netz an. Der Mac findet ihn per Bonjour und scannt aus „Bildaufnahme", „Vorschau"
 oder „Drucker & Scanner", ohne Treiber, ohne Pi-Kenntnisse im Alltag.
