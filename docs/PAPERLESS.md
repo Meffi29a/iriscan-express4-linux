@@ -79,7 +79,10 @@ Konfiguration (Datenbank, nicht in der Compose-Datei); die Dokumente verlassen d
 Geprüft: Der Scanner-Pi erreicht den Ollama-Endpunkt des Macs (Ollama 0.40), und das Sprachmodell ist dort geladen. Der Mac muss dafür eingeschaltet
 und Ollama gestartet sein; ist er aus, funktioniert die KI nicht, der Scan und die OCR laufen weiter. Der Ollama-Port ist im Heimnetz ohne Anmeldung erreichbar.
 
-**Abfragen per MCP:** Laut Betreiber eingerichtet. Welcher MCP-Server dafür verwendet wird und wie er konfiguriert ist, ist hier nicht geprüft und nicht beschrieben.
+**Fragen an das Archiv:** Das läuft über die in Paperless eingebaute **Chat-Funktion** (Endpunkt `/api/chat/`) und einen **LLM-Index** aus den Dokumenttexten. Dafür ist
+kein MCP-Server nötig: In der Paperless-Installation ist keiner enthalten oder eingerichtet. Der Index wird bei jedem neuen oder geänderten Dokument aktualisiert
+(Aufgabe `update_document_in_llm_index`, Embeddings über `embeddinggemma`) und nachts um 02:10 Uhr komplett neu aufgebaut (`llmindex_index`, im Log erfolgreich).
+Eine Chat-Anfrage habe ich nicht selbst ausgeführt.
 
 ## Ausblick
 
