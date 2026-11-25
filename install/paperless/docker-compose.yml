@@ -39,6 +39,9 @@ services:
       PAPERLESS_TIME_ZONE: Europe/Berlin
       PAPERLESS_OCR_LANGUAGE: deu+eng
       PAPERLESS_OCR_LANGUAGES: deu
+      # Querformat-Blaetter (im Einzug um 90 Grad gedreht) werden bei niedrigerer Sicherheit als Standard (12) gedreht
+      PAPERLESS_OCR_ROTATE_PAGES: "true"
+      PAPERLESS_OCR_ROTATE_PAGES_THRESHOLD: 4
       PAPERLESS_TASK_WORKERS: 2
       PAPERLESS_THREADS_PER_WORKER: 2
       # Der Container laeuft als Benutzer iriscan, damit er den Eingang lesen und leeren darf
