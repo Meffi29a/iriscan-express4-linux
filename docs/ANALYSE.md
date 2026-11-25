@@ -38,6 +38,16 @@
 | 0x1001dc50 | Datenbyte lesen (Blattsensor) |
 | 0x10016650 | Lesen aus der internen Pipe (FIFO zwischen IO-Thread und Anwendung) |
 
+## Weitere ausgewertete Teile des Treibers
+
+| Funktion | Ergebnis |
+|---|---|
+| `GetButtonStatus` / `SetLEDNumber` | Taste wird per READ(10) Datentyp 0xA1 abgefragt (kein Interrupt); LED-Nummer = 7-Segment-Anzeige anderer Geräte, hier wirkungslos |
+| `DoCalibration` / `ShadingCalibration` | Host-Kalibrierung (0x60 lesen, 0x61/0x62 Referenzzeilen, 0x82 senden); wird nicht ausgeführt, weil der Scanner Flag 3 („keine nötig“) meldet |
+| `Avscan_n.dll` | Software-Nachbearbeitung per INI: `AutoLevel` (Standard aus), `DynamicGamma`, `EdgeCleanup` u. a. |
+
+`tools/read_calib.py` liest das Kalibrierformat und kann für weitere Lesedatentypen genutzt werden (nur lesend, der Dienst muss dafür gestoppt sein).
+
 ## Irrtümer auf dem Weg (damit sie niemand wiederholt)
 
 - **„Der Zeiger im 30-Byte-Bericht ist die Bildposition."** Falsch: Die Berichte kamen von einem fremden USB-Gerät.
@@ -48,3 +58,10 @@
 - **„Das Vorspiel (5000 Transaktionen) ist nötig."** Falsch: Es ist Hintergrundbetrieb der Windows-Software.
 - **„Die Farbebenen liegen pro Pixel verschachtelt."** Falsch: pro Zeile R-, G- und B-Ebene hintereinander (7776 Byte je Zeile).
 - Ein Scan mit abgeändertem Fenster (Modus 2 = Grau) liefert weiter RGB-Daten: Graustufen entstehen per Software.
+- **„Mit `SetLEDNumber` lässt sich die Tastenfarbe ändern."** Falsch: Das Paket gehört zur 7-Segment-Anzeige anderer Avision-Geräte. Der Express 4 hat sie nicht,
+  die Tastenfarbe bestimmt die Firmware (blau im Ruhezustand, rot blinkend bei Fehlern).
+- **„Bit 6 im Tastenpaket ist unklar."** Gemessen: Es kennzeichnet den langen Druck (`c1 03 …` statt `81 03 …`).
+- **„Das Flag ‚braucht Kalibrierung‘ in der INQUIRY-Antwort heißt, der Host muss kalibrieren."** Falsch: Das Kalibrierformat (Datentyp 0x60) meldet Flag 3, der Scanner
+  kalibriert selbst. Das Papiergrau ist das Shading-Ziel 190/255, keine fehlende Kalibrierung.
+- **„Texterkennung schlecht, weil die Auflösung zu niedrig ist."** Bei einem quer bedruckten Blatt lag es an der Seitenlage: Paperless drehte erst unterhalb einer Schwelle von 12 nicht,
+  die Erkennungssicherheit lag bei 9,45. Mit Schwelle 4 wird gedreht.

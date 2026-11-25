@@ -65,7 +65,7 @@ bei Status 3: RELEASE
 | 4 | Höhe in Farbzeilen (240, letzter Block weniger) |
 | 5 | **Adresse** des Blocks im Gerätespeicher |
 
-- Ein Block hat 240 Farbzeilen zu 2592 Byte (622 080 Byte) = 80 RGB-Zeilen. Bei A4 sind das rund 46 bis 47 Blöcke, ca. 28,5 MB.
+- Ein Block hat 240 Farbzeilen zu 2592 Byte (622 080 Byte) = 80 RGB-Zeilen. Bei A4 sind das 45 bis 47 Blöcke, ca. 27,5 bis 28,5 MB; ein Scan dauert etwa 8 bis 9 Sekunden.
 - Die Adressen der Blöcke liegen aufeinander (Schritt 622 080); der Speicher ist ein Ring (im Mitschnitt Rücksprung nach 38 Blöcken, ca. 23,6 MB).
   Das Gerät speichert nie das ganze Blatt: Der Host muss die Blöcke laufend abholen.
 - **Nicht** nach festen Adressen aus einem Mitschnitt lesen und nicht nach festen Zeitabläufen: Erst auf Status 1 warten, dann lesen. Sonst
@@ -90,15 +90,14 @@ sind 8,64 Zoll, breiter als A4 (2480); der Rand ist schwarz und wird abgeschnitt
 Die rund 5000 Transaktionen vor dem Fenster im Mitschnitt sind Hintergrundbetrieb der Windows-Software: Tastenabfragen
 (READ(10) Typ 0xA1), Einstellungsspeicher lesen (Typ 0x69, 128 Byte), Lampenstatus (Typ 0xA0), INQUIRY (165 Byte), Statusabfragen, dazu
 einmalig WRITE(10) 0x95/0x96/0x83. Laut dem SANE-Avision-Backend (`avision.h`) sind das 0x95 = Zeilen am Ende anhängen/abschneiden
-(„attach/truncate tail", Wert 120), 0x96 = am Anfang (head) und 0x83 = 3×3-Farbmatrix. Ein Scan funktioniert ohne all das (getestet).
+(„attach/truncate tail", Wert 120), 0x96 = am Anfang (head) und 0x83 = 3×3-Farbmatrix. Ein Scan funktioniert ohne all das (getestet). Die Daten des Writes 0x83 im Mitschnitt sind die Einheitsmatrix (keine Farbkorrektur).
 
 ## 7a. Taste und LED
 
 - Der Scanner hat eine Taste (INQUIRY-Antwort, 165 Byte: Byte 50 hat Bit 0x40, Byte 92 = 1). Der Host muss sie **abfragen** (kein Interrupt).
 - Abfrage: READ(10) `28 00 a1 00 0a 0d 00 00 10 00` (Datentyp 0xA1, 16 Byte), Antwort Typ 0, Index 2.
-- Gemessen (4 Tastendrücke, Abfrage alle 0,1 s): Ein Druck erscheint **genau einmal** als `c1 03 00 00 00 00 01 00 …` (einmal `81 03 …`), beim nächsten
-  Lesen wieder alles null. Auswertung wie im Windows-Treiber: Byte 0 Bit 7 = gedrückt, Byte 1 = Funktionsnummer (2 oder 3), Byte 6 = Tastenindex.
-  Bit 6 von Byte 0 ist unklar. Die Abfrage mit mindestens 5 Hz fängt jeden Druck.
+- Ein Druck erscheint **genau einmal** im Antwortpaket, beim nächsten Lesen ist wieder alles null. Auswertung wie im Windows-Treiber: Byte 0 Bit 7 = gedrückt,
+  Byte 1 = Funktionsnummer (2 oder 3), Byte 6 = Tastenindex. Die Abfrage mit mindestens 5 Hz fängt jeden Druck (der Dienst fragt alle 0,2 s ab).
 - `SetLEDNumber` des Treibers (WRITE(10) Datentyp 0xA4, 8 Byte, erstes Byte = Nummer) wird vom Scanner angenommen, hatte aber bei den Nummern
   0 bis 8, 16 und 255 **keine sichtbare Wirkung**: Die Taste blieb blau. Die Farbe bestimmt die Firmware: blau im Ruhezustand, rot blinkend
   bei Fehlern oder wenn beim Scan-Start kein Blatt erkannt wurde.
@@ -108,8 +107,9 @@ einmalig WRITE(10) 0x95/0x96/0x83. Laut dem SANE-Avision-Backend (`avision.h`) s
   „LED-Nummer" ist also die Ziffer einer Siebensegment-Anzeige, die der Express 4 nicht hat (er hat nur die Taste mit der Firmware-Farbe). Weder der
   Windows-Treiber (einzige LED-Funktion `SetLEDNumber`) noch das SANE-Backend kennt einen Befehl für die Tastenfarbe; die TWAIN-Fähigkeit
   `CAP_INDICATORS` betrifft nur die Fortschrittsanzeige am Bildschirm. In den INI-Dateien des Treiberpakets gibt es keine LED-Einstellung.
-- **Bit 6 von Byte 0 = langer Druck** (gemessen, 3× kurz und 3× lang: kurz `81 03 …`, lang `c1 03 …`). Beim ersten Versuch mit etwa einer Sekunde Druck kam
-  dreimal lang und einmal kurz, die Grenze liegt also etwa bei einer Sekunde. Das SANE-Backend vermutete das nur („bit 6 is long/short press?“).
+- **Bit 6 von Byte 0 = langer Druck** (gemessen, 3× kurz und 3× lang: kurz `81 03 00 00 00 00 01 …`, lang `c1 03 00 00 00 00 01 …`). Beim ersten Versuch mit etwa
+  einer Sekunde Druck kam dreimal lang und einmal kurz, die Grenze liegt also etwa bei einer Sekunde. Das SANE-Backend vermutete das nur („bit 6 is long/short press?“).
+  Der Dienst nutzt den langen Druck, um ein offenes Mehrseitendokument zu beenden.
 
 ## 7b. Kalibrierung / Weißabgleich
 
@@ -127,3 +127,4 @@ einmalig WRITE(10) 0x95/0x96/0x83. Laut dem SANE-Avision-Backend (`avision.h`) s
 - Weitere Auflösungen als 300 dpi in Hardware (der Treiber nennt 300 × 900 dpi): Fensterwerte für andere Auflösungen sind nicht erprobt.
 - Papierformate und Teilbereiche in Hardware.
 - Mehrfacheinzug, Schieflage und Abbruch per Taste kennt der Windows-Treiber; hier nicht umgesetzt.
+- Shading-Ziel (190 von 255) in der Hardware anheben: nicht erprobt, das Weißen übernimmt die Software.

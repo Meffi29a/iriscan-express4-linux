@@ -1,5 +1,9 @@
 # Betrieb neben einem Drucker (Klipper/Mainsail)
 
+> **Optional.** Im aktuellen Aufbau läuft der Scandienst auf einem **eigenen** Raspberry Pi 5 (mit Paperless-ngx) und Klipper auf einem getrennten Pi 4.
+> Dieses Dokument gilt nur, wenn Scanner und Drucker auf **demselben** Pi laufen sollen. Das ist nicht geprüft, der Druckerschutz (Moonraker-Abfrage)
+> ist weiter im Dienst enthalten und schaltet sich nur ein, wenn Moonraker gefunden wird.
+
 Frage: Läuft der eSCL-Server auf einem Raspberry Pi 4 mit MainsailOS parallel zu einem 3D-Drucker (Klipper, Moonraker, Mainsail)?
 
 **Kurzfassung:** Aus den Messungen und der Konfiguration spricht nichts dagegen, solange nicht gleichzeitig gedruckt wird. Ein echter Dauertest
@@ -14,7 +18,7 @@ Am Testsystem war **kein Drucker-Mikrocontroller angeschlossen** (Klipper meldet
 |---|---|
 | Portkonflikte | Mainsail/nginx belegt **80**, Moonraker **7125**, Crowsnest bedient Webcams standardmäßig auf **8080**. Der Server nutzt deshalb **8095** (Installer wählt ab dort den ersten freien Port) |
 | Bonjour | MainsailOS bringt Avahi mit; der Scanner erscheint als `_uscan._tcp` neben dem Hostnamen `<name>.local` |
-| CPU | Umrechnung einer 300-dpi-Seite (28,5 MB Rohdaten → JPEG): **0,3 s CPU-Zeit** auf dem Pi 5 (Testbetrieb ohne USB). Auf einem Pi 4 ist mit rund dem 2- bis 3-fachen zu rechnen |
+| CPU | Umrechnung einer Seite (28 MB Rohdaten → 200 dpi, Graustufen, Weißen, JPEG): **0,3 s** auf dem Pi 5 (im Betrieb gemessen). Auf einem Pi 4 ist mit rund dem 2- bis 3-fachen zu rechnen |
 | Speicher | Spitze **160 MB** (Resident) bei einem 300-dpi-Auftrag; der Dienst ist auf 400 MB begrenzt |
 | USB-Last | 28,5 MB in ca. 8,5 s ≈ 27 Mbit/s im Mittel, also gut 5 % von USB 2.0 (480 Mbit/s) |
 | Priorität | Dienst läuft mit `Nice=19`, `CPUSchedulingPolicy=idle`, `IOSchedulingClass=idle`: Klipper und Moonraker werden bevorzugt |
