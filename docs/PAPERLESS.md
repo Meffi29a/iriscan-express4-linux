@@ -61,7 +61,26 @@ In der Weboberfläche das Dokument löschen (landet im Papierkorb) und danach im
 Archiv-PDF, Vorschau und Suchindex-Eintrag entfernt; sonst räumt Paperless den Papierkorb nach 30 Tagen auf. Solange ein Dokument im Papierkorb liegt,
 wird dieselbe Datei beim erneuten Import als Duplikat abgelehnt.
 
+## Lokale KI
+
+Paperless-ngx (Version 3.4) hat die KI-Funktion eingebaut und nutzt ein **lokales Modell auf dem Mac**. Die Einstellung steht in der Weboberfläche unter
+Konfiguration (Datenbank, nicht in der Compose-Datei); die Dokumente verlassen das Heimnetz nicht. Auf dem Scanner-Pi läuft kein Modell.
+
+| Einstellung | Wert (Stand 25.11.2026) |
+|---|---|
+| KI | eingeschaltet (`ai_enabled`) |
+| Sprachmodell | Ollama, `gemma4-air` (25,2 Mrd. Parameter, Q4_0, rund 15 GB) |
+| Embedding-Modell | Ollama, `embeddinggemma` (für die Suche im Archiv) |
+| Endpunkt | `http://<Mac-IP>:11434` (Ollama, Port 11434) |
+| Kontextgröße | 65 536 Token |
+| Ausgabesprache | Deutsch (`de-de`) |
+| Anfrage-Timeout | 900 s |
+
+Geprüft: Der Scanner-Pi erreicht den Ollama-Endpunkt des Macs (Ollama 0.40), und das Sprachmodell ist dort geladen. Der Mac muss dafür eingeschaltet
+und Ollama gestartet sein; ist er aus, funktioniert die KI nicht, der Scan und die OCR laufen weiter. Der Ollama-Port ist im Heimnetz ohne Anmeldung erreichbar.
+
+**Abfragen per MCP:** Laut Betreiber eingerichtet. Welcher MCP-Server dafür verwendet wird und wie er konfiguriert ist, ist hier nicht geprüft und nicht beschrieben.
+
 ## Ausblick
 
-NAS als Archivziel (`data`/`media` verlagern), lokale KI (Ollama auf stärkerem Rechner, z. B. paperless-ai) und Abfragen per MCP.
-Beides ist nicht umgesetzt.
+NAS als Archivziel (`data`/`media` verlagern), sobald es neu aufgebaut ist.
